@@ -1,0 +1,95 @@
+name: Build QuestCam QMOD
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show repository files
+        shell: bash
+        run: |
+          echo "Repository root:"
+          ls -la
+          echo
+          echo "Build configuration files:"
+          find . -maxdepth 3 -type f \\
+            \( -name 'CMakeLists.txt' -o -name 'CMakePresets.json' \\
+            -o -name 'build.sh' -o -name 'Makefile' -o -name '*.qmod' \\
+            -o -name 'qpm.json' -o -name 'mod.json' \) -print
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang zip unzip
+
+      - name: Check for project build instructions
+        shell: bash
+        run: |
+          if [ -f "./build.sh" ]; then
+            echo "BUILD_COMMAND=./build.sh" >> "$GITHUB_ENV"
+          elif [ -f "./scripts/build.sh" ]; then
+            echo "BUILD_COMMAND=./scripts/build.sh" >> "$GITHUB_ENV"
+          elif [ -f "CMakePresets.json" ]; then
+            echo "BUILD_COMMAND=cmake-preset" >> "$GITHUB_ENV"
+          elif [ -f "CMakeLists.txt" ]; then
+            echo "BUILD_COMMAND=cmake" >> "$GITHUB_ENV"
+          else
+            echo "::error::No recognized build script or CMake project found. The workflow must be adapted to this repository's actual build instructions."
+            exit 1
+          fi
+
+      - name: Build project
+        shell: bash
+        run: |
+          case "$BUILD_COMMAND" in
+            "./build.sh")
+              chmod +x ./build.sh
+              ./build.sh
+              ;;
+            "./scripts/build.sh")
+              chmod +x ./scripts/build.sh
+              ./scripts/build.sh
+              ;;
+            "cmake-preset")
+              cmake --preset release
+              cmake --build --preset release --parallel
+              ;;
+            "cmake")
+              cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+              cmake --build build --parallel
+              ;;
+          esac
+
+      - name: Find QMOD output
+        id: qmod
+        shell: bash
+        run: |
+          FILE="$(find . -type f -name '*.qmod' -not -path './.git/*' | head -n 1)"
+          if [ -z "$FILE" ]; then
+            echo "::error::Build completed but no .qmod file was produced. Check the project's packaging instructions."
+            exit 1
+          fi
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "Found QMOD: $FILE"
+
+      - name: Upload QMOD artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuestCam-QMOD
+          path: ${{ steps.qmod.outputs.file }}
+          if-no-files-found: error
